@@ -401,6 +401,9 @@
   "Bash": {
     "desc": "终端独立上下文"
   },
+  "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS": {
+    "desc": "Agent SDK/cloud 会话中的后台 shell 命令超时时间（ms）"
+  },
   "Bedrock wizard": {
     "desc": "登录时交互式 AWS 设置"
   },
@@ -523,6 +526,9 @@
   },
   "CLAUDE_CODE_USE_MANTLE": {
     "desc": "为 Bedrock 使用 Mantle (=1)"
+  },
+  "CLAUDE_CODE_WEBFETCH_SILENCE_MS": {
+    "desc": "WebFetch 静默超时时间（默认 30 000 ms；0=关闭）"
   },
   "CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL": {
     "desc": "让所有工作流代理使用同一个模型运行"

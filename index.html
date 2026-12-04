@@ -48,9 +48,9 @@
       </div>
       <div class="changelog-panel" id="changelogPanel" hidden>
         <ul class="changelog-list">
-          <li><a class="changelog-link" href="https://code.claude.com/docs/en/changelog" target="_blank" rel="noreferrer noopener">--add-dir trust prompt: answering No now starts session without that directory instead of exiting (v2.1.336)</a></li>
-        <li><a class="changelog-link" href="https://code.claude.com/docs/en/changelog" target="_blank" rel="noreferrer noopener">/help has search across command lists; /model no longer shows retired models (v2.1.336)</a></li>
-        <li><a class="changelog-link" href="https://code.claude.com/docs/en/changelog" target="_blank" rel="noreferrer noopener">WebFetch gives up after 30s of silence; set CLAUDE_CODE_WEBFETCH_SILENCE_MS=0 to disable (v2.1.336)</a></li>
+          <li><a class="changelog-link" href="https://code.claude.com/docs/en/changelog" target="_blank" rel="noreferrer noopener">--add-dir 信任提示：回答 No 现在会在不包含该目录的情况下启动会话，而不是退出 (v2.1.336)</a></li>
+        <li><a class="changelog-link" href="https://code.claude.com/docs/en/changelog" target="_blank" rel="noreferrer noopener">/help 可搜索命令列表；/model 不再显示已停用的模型 (v2.1.336)</a></li>
+        <li><a class="changelog-link" href="https://code.claude.com/docs/en/changelog" target="_blank" rel="noreferrer noopener">WebFetch 静默 30s 后会放弃；设置 CLAUDE_CODE_WEBFETCH_SILENCE_MS=0 可禁用此功能 (v2.1.336)</a></li>
         <li><a class="changelog-link" href="https://code.claude.com/docs/en/changelog" target="_blank" rel="noreferrer noopener">claude mcp add --web 可将远程 MCP 服务器注册为 claude.ai 连接器（付费方案）（v2.1.335）</a></li>
         <li><a class="changelog-link" href="https://code.claude.com/docs/en/changelog" target="_blank" rel="noreferrer noopener">轮次被中断时会触发 Interrupt hook；Linux 新增 /desktop 和 claude --desktop（v2.1.335）</a></li>
         <li><a class="changelog-link" href="https://code.claude.com/docs/en/changelog" target="_blank" rel="noreferrer noopener">为 /model、/effort、/mcp 等斜杠命令提供 Tab 补全（v2.1.335）</a></li>
@@ -423,8 +423,8 @@
             <div class="row"><span class="key">CLAUDE_CODE_AUTO_MODE_MODEL</span> <span class="desc">自动模式分类器使用的模型（客户端侧）<span class="badge-new" data-added="2026-10-17">NEW</span></span></div>
             <div class="row"><span class="key">CLAUDE_CODE_DISABLE_WEB_FETCH</span> <span class="desc">禁用 WebFetch 工具（=1）<span class="badge-new" data-added="2026-09-29">NEW</span></span></div>
             <div class="row"><span class="key">CLAUDE_CODE_DISABLE_MCP_TASKS</span> <span class="desc">关闭 MCP 任务后台化——工具调用改为在带内等待 (=1)<span class="badge-new" data-added="2026-11-07">NEW</span></span></div>
-            <div class="row"><span class="key">BASH_DEFAULT_BACKGROUND_TIMEOUT_MS</span> <span class="desc">Background shell cmd timeout in Agent SDK/cloud sessions (ms)<span class="badge-new" data-added="2026-12-03">NEW</span></span></div>
-            <div class="row"><span class="key">CLAUDE_CODE_WEBFETCH_SILENCE_MS</span> <span class="desc">WebFetch silence timeout (default 30 000 ms; 0=off)<span class="badge-new" data-added="2026-12-03">NEW</span></span></div>
+            <div class="row"><span class="key">BASH_DEFAULT_BACKGROUND_TIMEOUT_MS</span> <span class="desc">Agent SDK/cloud 会话中的后台 shell 命令超时时间（ms）<span class="badge-new" data-added="2026-12-03">NEW</span></span></div>
+            <div class="row"><span class="key">CLAUDE_CODE_WEBFETCH_SILENCE_MS</span> <span class="desc">WebFetch 静默超时时间（默认 30 000 ms；0=关闭）<span class="badge-new" data-added="2026-12-03">NEW</span></span></div>
               </div>
             </section>
           </div>
