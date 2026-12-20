@@ -12,5 +12,10 @@
   },
   "dependencies": {
     "cheerio": "^1.1.2"
+  },
+  "overrides": {
+    "cheerio-select@2.1.0": {
+      "css-what": "8.1.0"
+    }
   }
 }
