@@ -117,8 +117,10 @@ GitHub Actions 定时触发
 
 ### 安装依赖
 
+本地开发建议使用 Node.js 24，与自动同步和翻译工作流保持一致。
+
 ```bash
-npm install
+npm ci
 ```
 
 ### 手动执行完整同步
