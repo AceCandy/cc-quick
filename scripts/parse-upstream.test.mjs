@@ -331,8 +331,8 @@ test('parsePage 遇到 section-content 内未知节点会显式报错', () => {
   assert.throws(() => parsePage(html), /section-content.*unexpected-node/);
 });
 
-test('parsePage 使用真实 upstream fixture 保留 wrapper 分组', () => {
-  const upstreamHtml = readFileSync(new URL('../data/upstream/storyfox.html', import.meta.url), 'utf8');
+test('parsePage 使用固定上游样本保留 wrapper 分组', () => {
+  const upstreamHtml = readFileSync(new URL('./fixtures/storyfox.html', import.meta.url), 'utf8');
 
   const parsed = parsePage(upstreamHtml);
 
@@ -389,4 +389,25 @@ test('parsePage 使用真实 upstream fixture 保留 wrapper 分组', () => {
       ]
     }
   ]);
+});
+
+test('内容节点改名时拒绝空行，避免静默丢失词条', () => {
+  const html = readFileSync(new URL('./fixtures/storyfox.html', import.meta.url), 'utf8');
+  assert.throws(() => parsePage(html.replace('<div class="row">', '<div class="row"></div><div class="row">')), /row/);
+  assert.throws(() => parsePage(html.replace('section-mcp"', 'section-keyboard"')), /重复/);
+});
+
+test('行内仍有正文但字段改名时拒绝丢弃说明，允许只有键的行', () => {
+  const html = readFileSync(new URL('./fixtures/storyfox.html', import.meta.url), 'utf8');
+  assert.throws(() => parsePage(html.replace('class="desc"', 'class="details"')), /row/);
+  assert.throws(() => parsePage(html.replace('class="key"', 'class="command"')), /row/);
+});
+
+test('嵌套字段、多类名与徽标按相同规则解析', () => {
+  const html = readFileSync(new URL('./fixtures/storyfox.html', import.meta.url), 'utf8');
+  const nested = html.replace('<span class="key">example</span>', '<b><span class="key extra">example</span></b>')
+    .replace('<span class="desc">Example server</span>',
+      '<div><span class="desc extra">Example server <i class="badge-new extra" data-added="2026-04-01">NEW</i></span></div>');
+  const item = parsePage(nested).sections[1].groups[0].items[0];
+  assert.deepEqual(item, { key: 'example', desc: 'Example server', badge: 'NEW', added: '2026-04-01' });
 });

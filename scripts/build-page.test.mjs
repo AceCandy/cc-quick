@@ -423,8 +423,8 @@ test('模板底部包含本站访问量占位与页面脚本', () => {
   assert.match(template, /<script src="\.\/script\.js" defer><\/script>/);
 });
 
-test('renderPage 使用真实 upstream fixture 保留全部 wrapper 分组', () => {
-  const upstreamHtml = readFileSync(new URL('../data/upstream/storyfox.html', import.meta.url), 'utf8');
+test('renderPage 使用固定上游样本保留全部 wrapper 分组', () => {
+  const upstreamHtml = readFileSync(new URL('./fixtures/storyfox.html', import.meta.url), 'utf8');
   const template = readFileSync(new URL('../templates/index.template.html', import.meta.url), 'utf8');
   const sectionMap = JSON.parse(readFileSync(new URL('../data/config/section-map.json', import.meta.url), 'utf8'));
   const itemMap = JSON.parse(readFileSync(new URL('../data/config/item-map.json', import.meta.url), 'utf8'));
@@ -460,7 +460,7 @@ test('renderPage 使用真实 upstream fixture 保留全部 wrapper 分组', () 
 });
 
 test('renderPage 使用真实模板时，正文先于目录输出且 OS 切换有可见标签', () => {
-  const upstreamHtml = readFileSync(new URL('../data/upstream/storyfox.html', import.meta.url), 'utf8');
+  const upstreamHtml = readFileSync(new URL('./fixtures/storyfox.html', import.meta.url), 'utf8');
   const template = readFileSync(new URL('../templates/index.template.html', import.meta.url), 'utf8');
   const sectionMap = JSON.parse(readFileSync(new URL('../data/config/section-map.json', import.meta.url), 'utf8'));
   const itemMap = JSON.parse(readFileSync(new URL('../data/config/item-map.json', import.meta.url), 'utf8'));
@@ -478,4 +478,34 @@ test('renderPage 使用真实模板时，正文先于目录输出且 OS 切换�
   assert.match(html, /<button class="os-btn active"[^>]*data-os="mac"/);
   assert.match(html, /<button class="os-btn"[^>]*data-os="win"/);
   assert.doesNotMatch(html, /onclick=/);
+});
+
+test('模板只替换自身占位符，保留正文里的美元符号和花括号', () => {
+  const value = "$& $$ $` $' {{FOOTER_HTML}}";
+  const html = renderPage('{{SECTIONS_HTML}}|{{FOOTER_HTML}}', {
+    layout: [{ type: 'section', id: 'cli' }],
+    sections: [makeSection('cli', 'CLI', 'section', value)]
+  });
+  assert.ok(html.includes(escapeHtml(value)));
+  assert.ok(html.endsWith('|'));
+});
+
+test('渲染拒绝重复分区、锚点冲突和遗漏的分区', () => {
+  for (const ids of [['cli', 'cli'], ['cli.1', 'cli-1']]) {
+    assert.throws(() => renderPage('{{SECTIONS_HTML}}', {
+      layout: ids.map(id => ({ type: 'section', id })),
+      sections: ids.map(id => makeSection(id, id))
+    }), /重复|冲突/);
+  }
+  assert.throws(() => renderPage('{{SECTIONS_HTML}}', {
+    layout: [], sections: [makeSection('cli', 'CLI')]
+  }), /遗漏/);
+});
+
+test('同名分组有独立且稳定的锚点', () => {
+  const section = makeSection('cli', 'CLI');
+  section.groups.push(section.groups[0]);
+  const html = renderSection(section);
+  assert.match(html, /id="section-cli-group-cli-group"/);
+  assert.match(html, /id="section-cli-group-cli-group-2"/);
 });

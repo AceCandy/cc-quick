@@ -1,15 +1,9 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { isMain, writeJson } from './files.mjs';
 
 export const targets = [
-  {
-    url: 'https://cc.storyfox.cz/',
-    path: 'data/upstream/storyfox.html'
-  },
-  {
-    url: 'https://code.claude.com/docs/en/changelog',
-    path: 'data/upstream/changelog.html'
-  }
+  { url: 'https://cc.storyfox.cz/', path: 'data/upstream/storyfox.html' },
+  { url: 'https://code.claude.com/docs/en/changelog', path: 'data/upstream/changelog.html' }
 ];
 
 export function buildFetchUrl(url, timestamp = Date.now()) {
@@ -27,34 +21,18 @@ export async function fetchText(url, { fetchImpl = fetch, timestamp = Date.now()
       'user-agent': 'cc-quick-sync/1.0'
     }
   });
-
-  if (!response.ok) {
-    throw new Error(`抓取失败: ${url} -> ${response.status}`);
-  }
-
+  if (!response.ok) throw new Error(`抓取失败: ${url} -> ${response.status}`);
   return response.text();
 }
 
-export async function main({ fetchImpl = fetch, now = () => Date.now() } = {}) {
-  const runTimestamp = now();
-
+export async function main({ fetchImpl = fetch, now = Date.now } = {}) {
+  const timestamp = now();
+  // 两个请求都成功后才替换本地快照。
+  const pages = await Promise.all(targets.map(({ url }) => fetchText(url, { fetchImpl, timestamp })));
   await mkdir('data/upstream', { recursive: true });
-
-  // 每次运行都强制绕过缓存，确保 Actions 抓到的是上游当前页面。
-  for (const target of targets) {
-    const text = await fetchText(target.url, { fetchImpl, timestamp: runTimestamp });
-    await writeFile(target.path, text, 'utf8');
-  }
-
-  await writeFile(
-    'data/upstream/fetched-at.json',
-    JSON.stringify({ fetchedAt: new Date(runTimestamp).toISOString(), targets }, null, 2),
-    'utf8'
-  );
-
+  await Promise.all(targets.map(({ path }, i) => writeFile(path, pages[i])));
+  await writeJson('data/upstream/fetched-at.json', { fetchedAt: new Date(timestamp).toISOString(), targets });
   console.log('已抓取上游页面');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main();
-}
+if (isMain(import.meta.url)) await main();

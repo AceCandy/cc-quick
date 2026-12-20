@@ -136,6 +136,17 @@ npm run sync:transform
 npm run sync:build
 ```
 
+### 回归测试与性能对比
+
+在仓库根目录运行 `node --test`。测试使用固定样本和模拟接口，无需抓取缓存或翻译凭据。
+
+```bash
+node scripts/benchmark.mjs
+node scripts/benchmark.mjs ../cc-quick-baseline
+```
+
+第二条命令可选，参数是已安装依赖的旧版项目目录。两版共用当前词表、模板和输入，先核对输出，再比较耗时。脚本优先读取本地抓取的速查页，没有快照时使用固定样本。耗时不含网络和文件读写，新增 5,000 条描述是单独的压力测试。
+
 ## GitHub Pages 部署
 
 ### 1. 推送仓库到 GitHub

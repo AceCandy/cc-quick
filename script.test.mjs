@@ -189,6 +189,7 @@ function createEnvironment({
   headerTop = 16,
   headerHeight = 108,
   sidebarTop = 72,
+  stickyTop = sidebarTop,
   sidebarLeft = 0,
   sidebarWidth = 200,
   panelTop = 140,
@@ -437,6 +438,10 @@ function createEnvironment({
   const window = {
     location,
     history,
+    scrollY: 100,
+    getComputedStyle() {
+      return { top: stickyTop + 'px' };
+    },
     scrollBy(options) {
       scrollByCalls.push(options);
     },
@@ -454,13 +459,6 @@ function createEnvironment({
     localStorage,
     history,
     navigator: { platform, userAgent },
-    setInterval(fn, delay) {
-      if (typeof window.setInterval === 'function') {
-        return window.setInterval(fn, delay);
-      }
-
-      return { fn, delay };
-    },
     matchMedia(query) {
       return {
         matches: prefersDark && query === '(prefers-color-scheme: dark)'
@@ -650,6 +648,13 @@ test('重复点击当前激活 section 时，不应继续滚动页面', () => {
   assert.deepEqual(env.scrollByCalls, []);
 });
 
+test('滚动到底部导致目录上移时，切换后正文对齐目录吸顶位置', () => {
+  const env = createEnvironment({ sections: twoSections, sidebarTop: 4, stickyTop: 142, panelTop: -53 });
+  executeScript(env.context);
+  env.sectionButtons[1].click();
+  assert.equal(env.scrollByCalls[0].top, -195);
+});
+
 test('手机端顶部导航与正文同列时，切换 section 不应触发对齐滚动', () => {
   const env = createEnvironment({
     sections: [
@@ -773,122 +778,91 @@ test('脚本初始化不会再写入 cc-density', () => {
   assert.equal(env.localStorage.getItem('cc-density'), null);
 });
 
-test('脚本初始化会通过 CounterAPI 增加并展示本站访问量', async () => {
-  const env = createEnvironment();
+const nextTick = () => new Promise(resolve => setImmediate(resolve));
+
+test('访问量只请求一次同源代理，保留历史基数并缓存', async () => {
+  const env = createEnvironment({ storage: { 'cc-quick:siteVisitCount': '120' } });
   const calls = [];
-
-  env.context.Counter = class Counter {
-    constructor(config) {
-      calls.push({ type: 'constructor', config });
-    }
-
-    async up(name) {
-      calls.push({ type: 'up', name });
-      return { count: 12345 };
-    }
+  env.context.fetch = async url => {
+    calls.push(url);
+    return Response.json({ data: { up_count: 11770 } });
   };
-
   executeScript(env.context);
-  await Promise.resolve();
-
-  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
-    { type: 'constructor', config: { namespace: 'cc-quick', version: 'v1' } },
-    { type: 'up', name: 'site-visits' }
-  ]);
+  assert.equal(env.visitCount.textContent, '120');
+  await nextTick();
+  assert.deepEqual(calls, ['/api/site-visits']);
   assert.equal(env.visitCount.textContent, '12,345');
   assert.equal(env.visitCount.attributes['data-counter-state'], 'ready');
+  assert.equal(env.localStorage.getItem('cc-quick:siteVisitCount'), '12345');
 });
 
-test('访问量会优先展示缓存并每 15 秒只读刷新', async () => {
-  const env = createEnvironment({
-    storage: {
-      'cc-quick:siteVisitCount': '120'
-    }
-  });
-  const calls = [];
-  const intervals = [];
-
-  env.window.setInterval = (fn, delay) => {
-    intervals.push({ fn, delay });
-    return intervals.length;
-  };
-  env.context.setInterval = env.window.setInterval;
-
-  env.context.Counter = class Counter {
-    async up(name) {
-      calls.push({ type: 'up', name });
-      return { count: 121 };
-    }
-
-    async get(name) {
-      calls.push({ type: 'get', name });
-      return { count: 130 };
-    }
-  };
-
-  executeScript(env.context);
-
-  assert.equal(env.visitCount.textContent, '120');
-  assert.equal(env.visitCount.attributes['data-counter-state'], 'ready');
-  assert.equal(intervals[0].delay, 15000);
-
-  await Promise.resolve();
-  assert.equal(env.visitCount.textContent, '121');
-
-  await intervals[0].fn();
-  assert.deepEqual(calls, [
-    { type: 'up', name: 'site-visits' },
-    { type: 'get', name: 'site-visits' }
-  ]);
-  assert.equal(env.visitCount.textContent, '130');
-  assert.equal(env.localStorage.getItem('cc-quick:siteVisitCount'), '130');
+test('访问量代理不可用时保留已有数字，丢弃异常缓存', async () => {
+  for (const cached of ['0', '120', 'NaN', '-2', '', '1.3']) {
+    const env = createEnvironment({ storage: { 'cc-quick:siteVisitCount': cached } });
+    env.context.fetch = async () => new Response('', { status: 503 });
+    executeScript(env.context);
+    await nextTick();
+    const valid = cached === '0' || cached === '120';
+    assert.equal(env.visitCount.textContent, valid ? cached : '暂不可用');
+    assert.equal(env.visitCount.attributes['data-counter-state'], valid ? 'ready' : 'error');
+  }
 });
 
-test('访问量自动刷新失败时保留已有数字', async () => {
-  const env = createEnvironment({
-    storage: {
-      'cc-quick:siteVisitCount': '120'
-    }
-  });
-  const intervals = [];
-
-  env.window.setInterval = (fn, delay) => {
-    intervals.push({ fn, delay });
-    return intervals.length;
-  };
-  env.context.setInterval = env.window.setInterval;
-
-  env.context.Counter = class Counter {
-    async up() {
-      return { count: 121 };
-    }
-
-    async get() {
-      throw new Error('network failed');
-    }
-  };
-
-  executeScript(env.context);
-  await Promise.resolve();
-  await intervals[0].fn();
-
-  assert.equal(env.visitCount.textContent, '121');
-  assert.equal(env.visitCount.attributes['data-counter-state'], 'ready');
+test('访问量不展示异常响应', async () => {
+  for (const up_count of [null, '123', -1, 0.1, Number.MAX_SAFE_INTEGER]) {
+    const env = createEnvironment();
+    env.context.fetch = async () => Response.json({ data: { up_count } });
+    executeScript(env.context);
+    await nextTick();
+    assert.equal(env.visitCount.textContent, '暂不可用');
+  }
 });
 
-test('CounterAPI 不可用时访问量展示为暂不可用', async () => {
-  const env = createEnvironment();
+const twoSections = [{ target: 'section-keyboard' }, { target: 'section-mcp' }];
 
-  env.context.Counter = class Counter {
-    async up() {
-      throw new Error('network failed');
-    }
-  };
-
+test('浏览器禁用存储时主题、面板和访问量仍然工作', async () => {
+  const env = createEnvironment({ sections: twoSections });
+  Object.defineProperty(env.context, 'localStorage', { get() { throw new Error('denied'); } });
+  env.context.fetch = async () => Response.json({ data: { up_count: 0 } });
   executeScript(env.context);
-  await Promise.resolve();
-  await Promise.resolve();
+  env.lightThemeButton.click();
+  env.sectionButtons[1].click();
+  await nextTick();
+  assert.equal(env.documentElement.dataset.theme, 'dark');
+  assert.equal(env.sectionPanels[1].hidden, false);
+  assert.equal(env.visitCount.textContent, '575');
+});
 
-  assert.equal(env.visitCount.textContent, '暂不可用');
-  assert.equal(env.visitCount.attributes['data-counter-state'], 'error');
+test('中文锚点、跳转正文和错误编码不会把当前主题切回第一项', () => {
+  const env = createEnvironment({ sections: twoSections, initialHash: '#' + encodeURIComponent('分组') });
+  const byId = env.document.getElementById;
+  env.document.getElementById = id => id === '分组' ? env.sectionHeadings[1] : byId(id);
+  executeScript(env.context);
+  assert.equal(env.sectionPanels[1].hidden, false);
+  env.window.location.hash = '#main-content';
+  env.window.location.hash = '#%xx';
+  assert.equal(env.sectionPanels[1].hidden, false);
+  env.window.location.hash = '#section-keyboard';
+  assert.equal(env.sectionPanels[0].hidden, false);
+});
+
+test('所有主题按钮能用键盘访问，切换不依赖异步过渡回调', () => {
+  const env = createEnvironment({ sections: twoSections });
+  env.document.startViewTransition = () => {};
+  executeScript(env.context);
+  assert.notEqual(env.sectionButtons[1].getAttribute('tabindex'), '-1');
+  env.sectionButtons[1].click();
+  assert.equal(env.sectionPanels[1].hidden, false);
+  assert.equal(env.sectionPanels[0].hidden, true);
+});
+
+test('无效偏好回退到系统设置，命令名不被当作修饰键', () => {
+  const keys = ['--AltName', 'Alternative', 'ShiftTab', 'AltP'];
+  const env = createEnvironment({ keyTexts: keys, platform: 'MacIntel', prefersDark: true,
+    storage: { 'cc-os': 'other', 'cc-os-manual': '1', 'cc-theme': 'unknown' } });
+  executeScript(env.context);
+  assert.equal(env.documentElement.dataset.theme, 'dark');
+  assert.deepEqual(env.keyElements.map(el => el.textContent), ['--AltName', 'Alternative', '⇧Tab', '⌥P']);
+  env.macButton.click();
+  assert.deepEqual(env.keyElements.map(el => el.textContent), keys);
 });

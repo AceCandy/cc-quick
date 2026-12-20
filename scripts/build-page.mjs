@@ -1,6 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMain, readJson } from './files.mjs';
 
 export function escapeHtml(value = '') {
   return String(value ?? '')
@@ -19,149 +18,28 @@ export function badgeHtml(item = {}) {
 
 const CHANGELOG_URL = 'https://code.claude.com/docs/en/changelog';
 
-const KEYCAP_TOKENS = new Set([
-  'Ctrl',
-  'Shift',
-  'Alt',
-  'Esc',
-  'Tab',
-  'Enter',
-  'Space',
-  '⇧',
-  '⌥',
-  '↑↓',
-  '←→',
-  '/',
-  '!',
-  '@',
-  '\\'
-]);
-
-function tokenizeChord(chord = '') {
-  let remaining = String(chord ?? '').trim();
-  if (!remaining) {
-    return [];
-  }
-
-  if (remaining === 'EscEsc') {
-    return ['Esc', 'Esc'];
-  }
-
-  if (remaining === '\\Enter') {
-    return ['\\', 'Enter'];
-  }
-
-  const tokens = [];
-  while (remaining) {
-    if (remaining.startsWith('\\') && remaining !== '\\') {
-      tokens.push('\\');
-      remaining = remaining.slice(1);
-      continue;
-    }
-
-    const prefix = ['Ctrl', 'Shift', 'Alt', 'Esc', '⇧', '⌥'].find(
-      (candidate) => remaining.startsWith(candidate) && remaining !== candidate
-    );
-    if (prefix) {
-      tokens.push(prefix);
-      remaining = remaining.slice(prefix.length);
-      continue;
-    }
-
-    if (remaining.startsWith('Space') && remaining !== 'Space') {
-      tokens.push('Space');
-      remaining = remaining.slice('Space'.length);
-      continue;
-    }
-
-    tokens.push(remaining);
-    remaining = '';
-  }
-
-  return tokens.filter(Boolean);
-}
-
-function areKeycapTokens(tokens = []) {
-  return tokens.every((token) => KEYCAP_TOKENS.has(token) || /^[A-Z]$/.test(token));
-}
-
-function parseKeyParts(keyText = '') {
-  const value = String(keyText ?? '').trim();
-  if (!value) {
-    return null;
-  }
-
-  if (/^\/\S+/.test(value) || /^--/.test(value) || /[.:~"]/u.test(value) || value.includes('<')) {
-    return null;
-  }
-
-  if (value === 'Space (hold)') {
-    return [
-      { type: 'token', value: 'Space' },
-      { type: 'text', value: ' (hold)' }
-    ];
-  }
-
-  if (value.includes(' / ')) {
-    const segments = value.split(' / ');
-    const parts = [];
-    for (const [index, segment] of segments.entries()) {
-      const tokens = tokenizeChord(segment);
-      if (!tokens.length || !areKeycapTokens(tokens)) {
-        return null;
-      }
-      for (const token of tokens) {
-        parts.push({ type: 'token', value: token });
-      }
-      if (index < segments.length - 1) {
-        parts.push({ type: 'text', value: ' / ' });
-      }
-    }
-    return parts;
-  }
-
-  const chords = value.split(' ');
-  if (chords.length > 1) {
-    const parts = [];
-    for (const [index, chord] of chords.entries()) {
-      const tokens = tokenizeChord(chord);
-      if (!tokens.length || !areKeycapTokens(tokens)) {
-        return null;
-      }
-      for (const token of tokens) {
-        parts.push({ type: 'token', value: token });
-      }
-      if (index < chords.length - 1) {
-        parts.push({ type: 'text', value: ' ' });
-      }
-    }
-    return parts;
-  }
-
-  const tokens = tokenizeChord(value);
-  if (!tokens.length || !areKeycapTokens(tokens)) {
-    return null;
-  }
-
-  return tokens.map((token) => ({ type: 'token', value: token }));
-}
-
 function renderKey(keyText = '') {
-  const parts = parseKeyParts(keyText);
-  if (!parts) {
-    return `<span class="key">${escapeHtml(keyText)}</span>`;
+  const plain = () => `<span class="key">${escapeHtml(keyText)}</span>`;
+  const value = String(keyText ?? '').trim();
+  if (/^\/\S|^--|[.:~"<]/.test(value)) return plain();
+
+  const hold = value === 'Space (hold)';
+  const separator = value.includes(' / ') ? ' / ' : ' ';
+  const parts = [];
+  for (let chord of hold ? ['Space'] : value.split(separator)) {
+    chord = chord.trim();
+    if (parts.length) parts.push(`<span class="key-joiner">${separator}</span>`);
+    // 只有整个组合键都能识别时才渲染键帽。
+    while (true) {
+      const prefix = chord.match(/^(Ctrl|Shift|Alt|Esc|Space|⇧|⌥|\\)/)?.[0];
+      if (!prefix && !/^(Tab|Enter|↑↓|←→|[A-Z/!@])$/.test(chord)) return plain();
+      parts.push(`<span class="keycap">${prefix || chord}</span>`);
+      if (!prefix || prefix === chord) break;
+      chord = chord.slice(prefix.length);
+    }
   }
-
-  const innerHtml = parts
-    .map((part) => {
-      if (part.type === 'text') {
-        return `<span class="key-joiner">${escapeHtml(part.value)}</span>`;
-      }
-      return `<span class="keycap">${escapeHtml(part.value)}</span>`;
-    })
-    .join('');
-
-  return `<span class="key key-chord">${innerHtml}</span>`;
+  if (hold) parts.push('<span class="key-joiner"> (hold)</span>');
+  return `<span class="key key-chord">${parts.join('')}</span>`;
 }
 
 function slugify(value = '') {
@@ -180,10 +58,6 @@ function sectionAnchorId(section) {
   return `section-${slugify(section.id || section.title || 'section')}`;
 }
 
-function groupAnchorId(section, group, index) {
-  return `${sectionAnchorId(section)}-group-${slugify(group.title || `group-${index + 1}`)}`;
-}
-
 function renderFooterItem(item) {
   const descHtml = item.desc ? ` ${escapeHtml(item.desc)}` : '';
   return `<span class="footer-item"><code>${escapeHtml(item.code)}</code>${descHtml}</span>`;
@@ -192,10 +66,8 @@ function renderFooterItem(item) {
 function renderFooter(localized) {
   return (localized.footer ?? [])
     .map((row) => {
-      const items = (row.items ?? []).map((item) => renderFooterItem(item)).join('\n        <span class="footer-sep">·</span>\n        ');
-      if (!items) {
-        return '';
-      }
+      const items = (row.items ?? []).map(renderFooterItem).join('\n        <span class="footer-sep">·</span>\n        ');
+      if (!items) return '';
       return `<div class="footer-row">\n        <span class="footer-label">${escapeHtml(row.label)}:</span>\n        ${items}\n      </div>`;
     })
     .filter(Boolean)
@@ -204,41 +76,15 @@ function renderFooter(localized) {
 
 function renderVersionInfo(versionText = '') {
   const value = String(versionText ?? '').trim();
-  if (!value) {
-    return '';
-  }
+  if (!value) return '';
 
   const match = value.match(/^(.*?)(v\d+(?:\.\d+)+)$/i);
-  if (!match) {
-    return `<span class="version-label">${escapeHtml(value)}</span>`;
-  }
+  if (!match) return `<span class="version-label">${escapeHtml(value)}</span>`;
 
   const label = match[1].trim();
   const version = match[2].trim();
   const labelHtml = label ? `<span class="version-label">${escapeHtml(label)}</span>` : '';
   return `${labelHtml}<span class="version-badge">${escapeHtml(version)}</span>`;
-}
-
-function resolveSection(sectionMap, sectionId) {
-  const section = sectionMap.get(sectionId);
-  if (!section) {
-    throw new Error(`layout 引用了不存在的 section: ${sectionId}`);
-  }
-  return section;
-}
-
-function collectOrderedSections(layout, sectionMap) {
-  return layout.flatMap((layoutItem) => {
-    if (layoutItem.type === 'wrapper') {
-      return (layoutItem.children ?? []).map((sectionId) => resolveSection(sectionMap, sectionId));
-    }
-
-    if (layoutItem.type === 'section') {
-      return [resolveSection(sectionMap, layoutItem.id)];
-    }
-
-    throw new Error(`不支持的 layout 类型: ${layoutItem.type}`);
-  });
 }
 
 function renderSectionSwitcher(orderedSections) {
@@ -253,11 +99,20 @@ function renderSectionSwitcher(orderedSections) {
   return `<nav class="section-switcher" aria-label="速查主题切换"><ul class="section-switcher-list">${items}</ul></nav>`;
 }
 
-export function renderSection(section) {
+export function renderSection(section, anchors = new Set()) {
+  const anchorId = sectionAnchorId(section);
+  function groupAnchor(title) {
+    const base = `${anchorId}-group-${slugify(title)}`;
+    let id = base;
+    for (let n = 2; anchors.has(id); n++) id = `${base}-${n}`;
+    anchors.add(id);
+    return id;
+  }
+
   const groupsHtml = (section.groups ?? [])
-    .map((group, index) => {
+    .map((group) => {
       const groupTitle = group.title
-        ? `<h3 class="group-title" id="${escapeHtml(groupAnchorId(section, group, index))}">${escapeHtml(group.title)}</h3>`
+        ? `<h3 class="group-title" id="${groupAnchor(group.title)}">${escapeHtml(group.title)}</h3>`
         : '';
       const rowsHtml = (group.items ?? [])
         .map((item) => {
@@ -269,7 +124,6 @@ export function renderSection(section) {
     })
     .join('\n\n            ');
 
-  const anchorId = sectionAnchorId(section);
   const isKeyboard = anchorId === 'section-keyboard';
   const osToggleHtml = isKeyboard
     ? `\n            <div class="os-toggle" id="osToggle" aria-label="系统快捷键切换">
@@ -285,57 +139,54 @@ export function renderSection(section) {
   return `<section class="${escapeHtml(section.className || 'section')}" data-section-panel="${escapeHtml(anchorId)}" aria-labelledby="${escapeHtml(anchorId)}">\n          <header class="section-header">\n            <h2 class="section-title" id="${escapeHtml(anchorId)}">${escapeHtml(section.title)}</h2>${osToggleHtml}\n          </header>\n          <div class="section-content">\n            ${groupsHtml}\n          </div>\n        </section>`;
 }
 
-function renderLayoutItem(layoutItem, sectionMap) {
-  if (layoutItem.type === 'wrapper') {
-    const sectionHtml = (layoutItem.children ?? [])
-      .map((sectionId) => renderSection(resolveSection(sectionMap, sectionId)))
-      .join('\n        ');
-    const classAttribute = layoutItem.className ? ` class="${escapeHtml(layoutItem.className)}"` : '';
-    return `<div${classAttribute}>\n        ${sectionHtml}\n      </div>`;
-  }
-
-  if (layoutItem.type === 'section') {
-    return renderSection(resolveSection(sectionMap, layoutItem.id));
-  }
-
-  throw new Error(`不支持的 layout 类型: ${layoutItem.type}`);
-}
-
 export function renderPage(template, localized) {
-  if (!Array.isArray(localized.layout)) {
-    throw new Error('localized.layout 必须是数组');
+  if (!Array.isArray(localized.layout)) throw new Error('localized.layout 必须是数组');
+  const sections = localized.sections ?? [];
+  const byId = new Map(sections.map(section => [section.id, section]));
+  const anchors = new Set(sections.map(sectionAnchorId));
+  if (byId.size !== sections.length || anchors.size !== sections.length) {
+    throw new Error('section id 重复或锚点冲突');
   }
 
-  const sectionMap = new Map((localized.sections ?? []).map((section) => [section.id, section]));
-  const orderedSections = collectOrderedSections(localized.layout, sectionMap);
-  const changelogItems = (localized.changelog ?? [])
-    .map((item) => `<li><a class="changelog-link" href="${CHANGELOG_URL}" target="_blank" rel="noreferrer noopener">${escapeHtml(item)}</a></li>`)
-    .join('\n        ');
-  const sectionsHtml = localized.layout.map((layoutItem) => renderLayoutItem(layoutItem, sectionMap)).join('\n\n      ');
-  const sectionSwitcherHtml = renderSectionSwitcher(orderedSections);
-  const footerHtml = renderFooter(localized);
+  const ordered = [];
+  function renderById(id) {
+    const section = byId.get(id);
+    if (!section) throw new Error(`layout 引用了不存在的 section 或重复引用: ${id}`);
+    byId.delete(id);
+    ordered.push(section);
+    return renderSection(section, anchors);
+  }
+  const sectionsHtml = localized.layout.map(item => {
+    if (item.type === 'section') return renderById(item.id);
+    if (item.type !== 'wrapper') throw new Error(`不支持的 layout 类型: ${item.type}`);
+    const children = (item.children ?? []).map(renderById).join('\n        ');
+    const attr = item.className ? ` class="${escapeHtml(item.className)}"` : '';
+    return `<div${attr}>\n        ${children}\n      </div>`;
+  }).join('\n\n      ');
+  if (byId.size) throw new Error(`layout 遗漏分区: ${[...byId.keys()].join(', ')}`);
 
-  return template
-    .replace('{{VERSION_HTML}}', renderVersionInfo(localized.version || 'Claude Code'))
-    .replace('{{LAST_UPDATED}}', escapeHtml(localized.lastUpdated || ''))
-    .replace('{{CHANGELOG_ITEMS}}', changelogItems)
-    .replace('{{SECTION_SWITCHER_HTML}}', sectionSwitcherHtml)
-    .replace('{{SECTIONS_HTML}}', sectionsHtml)
-    .replace('{{FOOTER_HTML}}', footerHtml);
+  const fields = {
+    VERSION_HTML: renderVersionInfo(localized.version || 'Claude Code'),
+    LAST_UPDATED: escapeHtml(localized.lastUpdated),
+    CHANGELOG_ITEMS: (localized.changelog ?? [])
+      .map(item => `<li><a class="changelog-link" href="${CHANGELOG_URL}" target="_blank" rel="noreferrer noopener">${escapeHtml(item)}</a></li>`)
+      .join('\n        '),
+    SECTION_SWITCHER_HTML: renderSectionSwitcher(ordered),
+    SECTIONS_HTML: sectionsHtml,
+    FOOTER_HTML: renderFooter(localized)
+  };
+  return template.replace(/\{\{([A-Z_]+)\}\}/g, (token, key) => fields[key] ?? token);
 }
 
-async function main() {
+export async function main() {
   const template = await readFile('templates/index.template.html', 'utf8');
-  const localized = JSON.parse(await readFile('data/generated/localized.json', 'utf8'));
-  const html = renderPage(template, localized);
-
-  await writeFile('index.html', html, 'utf8');
+  const localized = await readJson('data/generated/localized.json');
+  if (!localized.sections?.length) throw new Error('缺少正文，停止生成');
+  for (const field of ['VERSION_HTML', 'LAST_UPDATED', 'CHANGELOG_ITEMS', 'SECTION_SWITCHER_HTML', 'SECTIONS_HTML', 'FOOTER_HTML']) {
+    if (template.split(`{{${field}}}`).length !== 2) throw new Error(`模板占位符缺少或重复: ${field}`);
+  }
+  await writeFile('index.html', renderPage(template, localized));
   console.log('已生成 index.html');
 }
 
-const currentFile = fileURLToPath(import.meta.url).replaceAll('\\', '/');
-const invokedFile = process.argv[1] ? resolve(process.argv[1]).replaceAll('\\', '/') : '';
-const isTestRun = process.execArgv.includes('--test') || process.env.NODE_TEST_CONTEXT;
-if (!isTestRun && invokedFile && (invokedFile === currentFile || invokedFile.endsWith('/scripts/sync.mjs'))) {
-  await main();
-}
+if (isMain(import.meta.url)) await main();

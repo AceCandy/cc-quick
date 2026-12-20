@@ -1,197 +1,108 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdir } from 'node:fs/promises';
+import { isMain, readJson, writeJson } from './files.mjs';
 
-const MONTH_MAP = {
-  january: 1,
-  february: 2,
-  march: 3,
-  april: 4,
-  may: 5,
-  june: 6,
-  july: 7,
-  august: 8,
-  september: 9,
-  october: 10,
-  november: 11,
-  december: 12
-};
+function compileTerms(terms) {
+  const entries = Object.entries(terms ?? {}).filter(([key]) => key).sort(([a], [b]) => b.length - a.length);
+  if (!entries.length) return text => text;
+
+  // 正则只用于跳过完全未命中的描述，实际替换仍按长词优先、逐条生效。
+  const pattern = entries.map(([key]) => key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const matches = new RegExp(pattern);
+  return text => {
+    if (!matches.test(text)) return text;
+    for (const [source, target] of entries) {
+      if (text.includes(source)) text = text.replaceAll(source, () => target);
+    }
+    return text;
+  };
+}
 
 export function applyTerms(text, terms) {
-  let result = text;
-  const entries = Object.entries(terms ?? {}).sort((a, b) => b[0].length - a[0].length);
-  for (const [source, target] of entries) {
-    result = result.replaceAll(source, target);
-  }
-  return result;
+  return compileTerms(terms)(text);
 }
 
-function localizeDesc({
-  itemKey,
-  desc,
-  itemMap,
-  aiItemMap,
-  terms,
-  unmappedItems,
-  scope,
-  group,
-  preferFooterDesc = false
-}) {
-  const mapped = itemMap[itemKey];
-  const mappedDesc = preferFooterDesc ? mapped?.footerDesc ?? mapped?.desc : mapped?.desc;
-  if (mappedDesc) {
-    return mappedDesc;
-  }
+const months = 'january february march april may june july august september october november december'.split(' ');
 
-  const aiMapped = aiItemMap[itemKey];
-  const aiMappedDesc = preferFooterDesc ? aiMapped?.footerDesc ?? aiMapped?.desc : aiMapped?.desc;
-  if (aiMappedDesc) {
-    return aiMappedDesc;
-  }
-
-  const localizedDesc = desc ? applyTerms(desc, terms) : desc;
-  unmappedItems.push({
-    section: scope,
-    group,
-    key: itemKey,
-    desc
-  });
-  return localizedDesc;
+function formatLastUpdated(value) {
+  const text = String(value ?? '').trim();
+  const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  const english = text.match(/^Last updated:\s+([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})$/i);
+  if (!iso && !english) return text;
+  const year = iso ? iso[1] : english[3];
+  const month = iso ? Number(iso[2]) : months.indexOf(english[1].toLowerCase()) + 1;
+  const day = Number(iso ? iso[3] : english[2]);
+  if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return text;
+  return `最近更新：${year}年${month}月${day}日`;
 }
 
-function formatLastUpdated(lastUpdated) {
-  const text = String(lastUpdated ?? '').trim();
-  if (!text) {
-    return text;
-  }
-
-  const isoMatch = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (isoMatch) {
-    const [, year, month, day] = isoMatch;
-    return `最近更新：${year}年${Number(month)}月${Number(day)}日`;
-  }
-
-  const englishMatch = text.match(/^Last updated:\s+([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})$/i);
-  if (englishMatch) {
-    const [, monthName, day, year] = englishMatch;
-    const month = MONTH_MAP[monthName.toLowerCase()];
-    if (month) {
-      return `最近更新：${year}年${month}月${Number(day)}日`;
-    }
-  }
-
-  return text;
+function lookup(map, key) {
+  return map && Object.hasOwn(map, key) ? map[key] : undefined;
 }
 
-export function transformUpstream(upstream, maps) {
-  const {
-    sectionMap = {},
-    groupTitleMap = {},
-    changelogMap = {},
-    changelogAiMap = {},
-    itemMap = {},
-    aiItemMap = {},
-    terms = {}
-  } = maps ?? {};
+export function mappedDesc(map, key, footer) {
+  const entry = lookup(map, key);
+  return footer ? entry?.footerDesc ?? entry?.desc : entry?.desc;
+}
+
+export function transformUpstream(upstream, maps = {}) {
+  const { sectionMap, groupTitleMap, changelogMap, changelogAiMap, itemMap, aiItemMap, terms } = maps ?? {};
   const unmappedItems = [];
-  const sections = (upstream.sections ?? []).map((section) => ({
-    id: section.id,
-    className: section.className,
-    title: sectionMap[section.title] || section.title,
-    groups: (section.groups ?? []).map((group) => ({
-      title: groupTitleMap[group.title] || group.title,
-      items: (group.items ?? []).map((item) => ({
-        key: item.key,
-        desc: localizeDesc({
-          itemKey: item.key,
-          desc: item.desc,
-          itemMap,
-          aiItemMap,
-          terms,
-          unmappedItems,
-          scope: section.title,
-          group: group.title,
-          preferFooterDesc: false
-        }),
-        badge: item.badge,
-        added: item.added
+  let replaceTerms;
+
+  function localize(key, desc, section, group, footer = false) {
+    const mapped = mappedDesc(itemMap, key, footer) || mappedDesc(aiItemMap, key, footer);
+    if (mapped) return mapped;
+    unmappedItems.push({ section, group, key, desc });
+    if (!desc) return desc;
+    replaceTerms ??= compileTerms(terms);
+    return replaceTerms(desc);
+  }
+
+  const sections = (upstream.sections ?? []).map(({ id, className, title, groups }) => ({
+    id, className, title: lookup(sectionMap, title) || title,
+    groups: (groups ?? []).map(group => ({
+      title: lookup(groupTitleMap, group.title) || group.title,
+      items: (group.items ?? []).map(({ key, desc, badge, added }) => ({
+        key, desc: localize(key, desc, title, group.title), badge, added
       }))
     }))
   }));
-  const footer = (upstream.footer ?? []).map((row) => ({
-    label: sectionMap[row.label] || row.label,
-    items: (row.items ?? []).map((item) => ({
-      code: item.code,
-      desc: localizeDesc({
-        itemKey: item.code,
-        desc: item.desc,
-        itemMap,
-        aiItemMap,
-        terms,
-        unmappedItems,
-        scope: 'Footer',
-        group: row.label,
-        preferFooterDesc: true
-      })
+  const footer = (upstream.footer ?? []).map(({ label, items }) => ({
+    label: lookup(sectionMap, label) || label,
+    items: (items ?? []).map(({ code, desc }) => ({
+      code, desc: localize(code, desc, 'Footer', label, true)
     }))
   }));
-
+  const changelog = (upstream.changelog ?? []).map(entry =>
+    lookup(changelogMap, entry) || lookup(changelogAiMap, entry) || entry
+  );
   const localized = {
-    version: upstream.version,
-    lastUpdated: formatLastUpdated(upstream.lastUpdated),
-    // changelog 先吃人工词表，再回退 AI 词表，最后才保留原文。
-    changelog: (upstream.changelog ?? []).map((entry) => changelogMap[entry] || changelogAiMap[entry] || entry),
-    layout: upstream.layout,
-    sections,
-    footer
+    version: upstream.version, lastUpdated: formatLastUpdated(upstream.lastUpdated),
+    changelog, layout: upstream.layout, sections, footer
   };
-
   return { localized, unmappedItems };
 }
 
-async function main() {
-  const upstream = JSON.parse(await readFile('data/parsed/upstream.json', 'utf8'));
-  const sectionMap = JSON.parse(await readFile('data/config/section-map.json', 'utf8'));
-  const groupTitleMap = JSON.parse(await readFile('data/config/group-title-map.json', 'utf8'));
-  const changelogMap = JSON.parse(await readFile('data/config/changelog-map.json', 'utf8'));
-  let changelogAiMap = {};
-  try {
-    // AI 词表允许缺省，首次接入时回退为空对象即可。
-    changelogAiMap = JSON.parse(await readFile('data/config/changelog-map.ai.json', 'utf8'));
-  } catch (error) {
-    if (error && error.code !== 'ENOENT') {
-      throw error;
-    }
-  }
-  const itemMap = JSON.parse(await readFile('data/config/item-map.json', 'utf8'));
-  let aiItemMap = {};
-  try {
-    aiItemMap = JSON.parse(await readFile('data/config/item-map.ai.json', 'utf8'));
-  } catch (error) {
-    if (error && error.code !== 'ENOENT') {
-      throw error;
-    }
-  }
-  const terms = JSON.parse(await readFile('data/config/terms.json', 'utf8'));
-  const { localized, unmappedItems } = transformUpstream(upstream, {
-    sectionMap,
-    groupTitleMap,
-    changelogMap,
-    changelogAiMap,
-    itemMap,
-    aiItemMap,
-    terms
-  });
+export async function readMaps() {
+  const paths = {
+    sectionMap: 'section-map', groupTitleMap: 'group-title-map', terms: 'terms',
+    changelogMap: 'changelog-map', changelogAiMap: 'changelog-map.ai',
+    itemMap: 'item-map', aiItemMap: 'item-map.ai'
+  };
+  return Object.fromEntries(await Promise.all(Object.entries(paths).map(async ([key, name]) =>
+    [key, await readJson(`data/config/${name}.json`)]
+  )));
+}
 
+export async function main() {
+  const [upstream, maps] = await Promise.all([readJson('data/parsed/upstream.json'), readMaps()]);
+  const { localized, unmappedItems } = transformUpstream(upstream, maps);
   await mkdir('data/generated', { recursive: true });
-  await writeFile('data/generated/localized.json', JSON.stringify(localized, null, 2), 'utf8');
-  await writeFile('data/parsed/unmapped-items.json', JSON.stringify(unmappedItems, null, 2), 'utf8');
+  await Promise.all([
+    writeJson('data/generated/localized.json', localized),
+    writeJson('data/parsed/unmapped-items.json', unmappedItems)
+  ]);
   console.log(`已转换内容，未命中条目 ${unmappedItems.length} 个`);
 }
 
-const currentFile = fileURLToPath(import.meta.url).replaceAll('\\', '/');
-const invokedFile = process.argv[1] ? resolve(process.argv[1]).replaceAll('\\', '/') : '';
-const isTestRun = process.execArgv.includes('--test') || process.env.NODE_TEST_CONTEXT;
-if (!isTestRun && invokedFile && (invokedFile === currentFile || invokedFile.endsWith('/scripts/sync.mjs'))) {
-  await main();
-}
+if (isMain(import.meta.url)) await main();

@@ -305,3 +305,76 @@ test('mergeAiItemMap 合并并按 key 排序输出', () => {
   assert.deepEqual(merged.alpha, { desc: '第一个' });
   assert.deepEqual(merged.zeta, { desc: '最后一个' });
 });
+
+test('同一键新增正文翻译时保留页脚翻译', () => {
+  const value = mergeAiItemMap({ x: { footerDesc: '页脚' } }, { x: { desc: '正文' } });
+  assert.deepEqual(value.x, { desc: '正文', footerDesc: '页脚' });
+});
+
+test('冲突保留首次遇到的顺序和不重复的描述', () => {
+  const unmappedItems = ['a', 'b', 'a', 'b', 'c'].map(desc => ({ key: 'x', desc }));
+  const { conflicts } = collectAiCandidates({ unmappedItems });
+  assert.deepEqual(conflicts, [{ key: 'x', scope: 'section', descs: ['a', 'b', 'c'] }]);
+  assert.deepEqual(collectAiChangelogCandidates({ changelog: ['toString', '__proto__'] }), ['toString', '__proto__']);
+});
+
+test('解析错误不把响应内容写入日志', () => {
+  assert.throws(() => parseJsonFromModelText('private-output'), error => !error.message.includes('private-output'));
+});
+
+test('分批翻译只收录指定字段，保留旧译文，失败时不写入半批结果', async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const cwd = mkdtempSync(join(tmpdir(), 'cc-quick-map-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const write = (file, value) => writeFileSync(join(cwd, file), JSON.stringify(value));
+  const read = file => JSON.parse(readFileSync(join(cwd, file), 'utf8'));
+  const itemFile = 'data/config/item-map.ai.json';
+  const logFile = 'data/config/changelog-map.ai.json';
+  mkdirSync(join(cwd, 'data/parsed'), { recursive: true });
+  mkdirSync(join(cwd, 'data/config'));
+  write('data/config/item-map.json', {});
+  write('data/config/changelog-map.json', {});
+  write('data/parsed/upstream.json', { changelog: ['entry'] });
+  write('data/parsed/unmapped-items.json', [
+    { section: 'Footer', key: 'x', desc: 'note' },
+    { section: 'Commands', key: 'x', desc: 'command' }
+  ]);
+  writeFileSync(join(cwd, 'mock.mjs'), `
+    import assert from 'node:assert/strict';
+    const replies = [
+      { status: 'completed', output: [] },
+      { choices: [{ message: { role: 'assistant' }, finish_reason: 'stop' }] },
+      { choices: [{ message: { content: JSON.stringify({ x: { footerDesc: '页脚' } }) } }] },
+      { output: [{ content: [{ text: JSON.stringify({ x: { desc: '正文', footerDesc: '多余' }, other: {} }) }] }] },
+      { output_text: process.env.INVALID ? '{}' : JSON.stringify({ entry: '变更', other: '多余' }) }
+    ];
+    globalThis.fetch = async (url, options) => {
+      const body = JSON.parse(options.body);
+      if (replies.length === 3) assert.ok(!body.response_format);
+      return Response.json(replies.shift());
+    };
+  `);
+  const run = invalid => execFileSync(process.execPath,
+    ['--import', './mock.mjs', fileURLToPath(new URL('./fill-ai-item-map.mjs', import.meta.url))],
+    { cwd, stdio: 'pipe', env: { OPENAI_API_KEY: 'test', INVALID: invalid } });
+  write(itemFile, { saved: { desc: '已存' } });
+  assert.throws(() => run('1'), /缺少有效条目/);
+  assert.deepEqual(read(itemFile), { saved: { desc: '已存' } });
+  run('');
+  assert.deepEqual(read(itemFile), { saved: { desc: '已存' }, x: { footerDesc: '页脚', desc: '正文' } });
+  assert.deepEqual(read(logFile), { entry: '变更' });
+});
+
+test('词表继承属性及显式空页脚译文不应阻止收集候选', () => {
+  const itemMap = Object.create({ x: { desc: '继承的文本' } });
+  itemMap.y = { desc: '正文', footerDesc: '' };
+  const { candidates } = collectAiCandidates({ itemMap, unmappedItems: [
+    { section: 'CLI', key: 'x', desc: 'new' },
+    { section: 'Footer', key: 'y', desc: 'footnote' }
+  ] });
+  assert.deepEqual(candidates.map(item => item.key), ['y', 'x']);
+});

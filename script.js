@@ -1,485 +1,218 @@
 (function () {
-  var toggle = document.getElementById("osToggle");
-  if (!toggle) {
-    return;
-  }
+  const root = document.documentElement;
 
-  var buttons = toggle.querySelectorAll(".os-btn");
-
-  function detectOS() {
-    var platform = navigator.platform || "";
-    var userAgent = navigator.userAgent || "";
-
-    if (/Mac|iPhone|iPod|iPad/.test(platform) || /Mac/.test(userAgent)) {
-      return "mac";
-    }
-
-    return "win";
-  }
-
-  if (localStorage.getItem("cc-os") && !localStorage.getItem("cc-os-manual")) {
-    localStorage.removeItem("cc-os");
-  }
-
-  var saved = localStorage.getItem("cc-os") || detectOS();
-
-  function replaceModifierText(text, os) {
-    if (!text) {
-      return text;
-    }
-
-    if (os === "mac") {
-      return text.replaceAll("Shift", "⇧").replaceAll("Alt", "⌥");
-    }
-
-    return text.replaceAll("⇧", "Shift").replaceAll("⌥", "Alt");
-  }
-
-  function applyOS(os) {
-    buttons.forEach(function (button) {
-      var active = button.dataset.os === os;
-      button.classList.toggle("active", active);
-      if (button.setAttribute) {
-        button.setAttribute("tabindex", active ? "0" : "-1");
-        button.setAttribute("aria-pressed", active ? "true" : "false");
-      }
-    });
-
-    document.querySelectorAll(".keycap").forEach(function (keycap) {
-      var text = keycap.textContent.trim();
-
-      if (text === "Alt" || text === "⌥") {
-        keycap.textContent = os === "mac" ? "⌥" : "Alt";
-      } else if (text === "Shift" || text === "⇧") {
-        keycap.textContent = os === "mac" ? "⇧" : "Shift";
-      }
-    });
-
-    // 中文页当前是纯文本快捷键，不是上游的 keycap 结构，切换时要同步替换修饰键前缀。
-    document.querySelectorAll(".key").forEach(function (key) {
-      if (key.querySelectorAll && key.querySelectorAll(".keycap").length > 0) {
-        return;
-      }
-
-      key.textContent = replaceModifierText(key.textContent, os);
-    });
-
-    localStorage.setItem("cc-os", os);
-  }
-
-  buttons.forEach(function (button) {
-    button.addEventListener("click", function () {
-      localStorage.setItem("cc-os-manual", "1");
-      if (button.classList.contains("active")) {
-        var nextOS = button.dataset.os === "mac" ? "win" : "mac";
-        applyOS(nextOS);
-      } else {
-        applyOS(button.dataset.os);
-      }
-    });
-  });
-
-  applyOS(saved);
-})();
-
-(function () {
-  var root = document.documentElement;
-  var toggle = document.getElementById("themeToggle");
-  var buttons = toggle ? toggle.querySelectorAll(".theme-btn") : [];
-  var storedTheme = localStorage.getItem("cc-theme");
-  var systemPrefersDark = typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
-  var initialTheme = storedTheme || (systemPrefersDark ? "dark" : "light");
-
-  function applyTheme(theme) {
-    if (!root) {
-      return;
-    }
-
-    root.dataset.theme = theme;
-    localStorage.setItem("cc-theme", theme);
-
-    buttons.forEach(function (button) {
-      var active = button.dataset.theme === theme;
-      button.classList.toggle("active", active);
-      if (button.setAttribute) {
-        button.setAttribute("tabindex", active ? "0" : "-1");
-        button.setAttribute("aria-pressed", active ? "true" : "false");
-      }
-    });
-  }
-
-  if (buttons.length > 0) {
-    buttons.forEach(function (button) {
-      button.addEventListener("click", function () {
-        if (button.classList.contains("active")) {
-          var nextTheme = button.dataset.theme === "light" ? "dark" : "light";
-          applyTheme(nextTheme);
-        } else {
-          applyTheme(button.dataset.theme);
-        }
-      });
-    });
-  }
-
-  applyTheme(initialTheme);
-})();
-
-function initStickyOffsets() {
-  var root = document.documentElement;
-  var header = document.querySelector(".header");
-
-  if (!root || !root.style || typeof root.style.setProperty !== "function" || !header) {
-    return;
-  }
-
-  if (typeof header.getBoundingClientRect !== "function") {
-    return;
-  }
-
-  function updateStickyOffsets() {
-    var headerRect = header.getBoundingClientRect();
-    var stickyShellTop = Math.round(Math.max(headerRect.top, 0) + headerRect.height + 12);
-    var stickyScrollMargin = stickyShellTop + 24;
-
-    // 顶部 header 固定后，其余 sticky 区域和锚点偏移都跟着 header 实高走，避免遮挡和错位。
-    root.style.setProperty("--sticky-shell-top", stickyShellTop + "px");
-    root.style.setProperty("--sticky-scroll-margin", stickyScrollMargin + "px");
-  }
-
-  updateStickyOffsets();
-
-  var resizeTimeout = null;
-  if (window && typeof window.addEventListener === "function") {
-    window.addEventListener("resize", function () {
-      if (resizeTimeout) {
-        cancelAnimationFrame(resizeTimeout);
-      }
-      resizeTimeout = requestAnimationFrame(updateStickyOffsets);
-    });
-  }
-}
-
-function resolveSectionPanelFromHash(hash) {
-  if (!hash) {
-    return null;
-  }
-
-  var hashId = hash.charAt(0) === "#" ? hash.slice(1) : hash;
-  if (!hashId) {
-    return null;
-  }
-
-  var target = document.getElementById(hashId);
-  if (!target) {
-    return null;
-  }
-
-  if (typeof target.hasAttribute === "function" && target.hasAttribute("data-section-panel")) {
-    return target;
-  }
-
-  if (typeof target.closest === "function") {
-    return target.closest("[data-section-panel]");
-  }
-
-  return null;
-}
-
-function initSectionSwitcher() {
-  var buttons = Array.prototype.slice.call(document.querySelectorAll(".section-switcher-btn"));
-  var panels = Array.prototype.slice.call(document.querySelectorAll("[data-section-panel]"));
-
-  if (buttons.length === 0 || panels.length === 0) {
-    return;
-  }
-
-  function getButtonTarget(button) {
-    return button.dataset.sectionTarget || button.getAttribute("data-section-target");
-  }
-
-  function getPanelTarget(panel) {
-    if (!panel) {
-      return "";
-    }
-
-    return panel.dataset && panel.dataset.sectionPanel ? panel.dataset.sectionPanel : panel.getAttribute("data-section-panel") || "";
-  }
-
-  function findPanelByTarget(target) {
-    if (!target) {
+  // 隐私模式或存储空间耗尽时，偏好和计数仍能在当前页面生效。
+  function read(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
       return null;
     }
+  }
 
-    for (var i = 0; i < panels.length; i += 1) {
-      if (getPanelTarget(panels[i]) === target) {
-        return panels[i];
+  function save(key, value) {
+    try {
+      localStorage.setItem(key, String(value));
+    } catch {
+      // 存储不可用时仅更新页面。
+    }
+  }
+
+  function initToggle(name, values, fallback, apply) {
+    const buttons = document.getElementById(name + "Toggle")?.querySelectorAll("." + name + "-btn") ?? [];
+    const key = "cc-" + name;
+    const saved = name === "os" && !read("cc-os-manual") ? null : read(key);
+    const labels = Array.from(buttons, button => button.getAttribute("aria-label"));
+    buttons.forEach((button, index) => {
+      const label = labels[1 - index];
+      if (label) button.setAttribute("aria-label", label);
+    });
+
+    function select(value) {
+      buttons.forEach(button => {
+        const active = button.dataset[name] === value;
+        button.classList.toggle("active", active);
+        button.setAttribute("tabindex", active ? "0" : "-1");
+        button.setAttribute("aria-hidden", String(!active));
+      });
+      apply(value);
+      save(key, value);
+    }
+
+    buttons.forEach(button => button.addEventListener("click", () => {
+      if (name === "os") save("cc-os-manual", "1");
+      const value = button.dataset[name];
+      const next = button.classList.contains("active") ? values.find(v => v !== value) : value;
+      select(next);
+      if (document.activeElement === button) buttons[values.indexOf(next)].focus({ preventScroll: true });
+    }));
+    select(values.includes(saved) ? saved : fallback);
+  }
+
+  function initShortcuts() {
+    if (!document.getElementById("osToggle")) return;
+    const modifiers = [];
+    function remember(element) {
+      const text = element.textContent;
+      if (!/Alt|Shift|⌥|⇧/.test(text) || element.querySelectorAll(".keycap").length) return;
+      const win = text.replaceAll("⌥", "Alt").replaceAll("⇧", "Shift");
+      if (!/^(?:Ctrl|Alt|Shift)(?=$|[A-Z+ ])/.test(win)) return;
+      modifiers.push({ element, win, mac: win.replaceAll("Alt", "⌥").replaceAll("Shift", "⇧") });
+    }
+    document.querySelectorAll(".keycap").forEach(remember);
+    document.querySelectorAll(".key").forEach(remember);
+    const mac = /Mac|iPhone|iPod|iPad/.test(navigator.platform) || /Mac/.test(navigator.userAgent);
+    initToggle("os", ["mac", "win"], mac ? "mac" : "win", os => {
+      for (const key of modifiers) {
+        if (key.element.textContent !== key[os]) key.element.textContent = key[os];
       }
-    }
-
-    return null;
-  }
-
-  function syncHashWithoutScroll(activeTarget) {
-    if (!activeTarget) {
-      return;
-    }
-
-    if (window.history && typeof window.history.replaceState === "function") {
-      window.history.replaceState(null, "", "#" + activeTarget);
-      return;
-    }
-
-    window.location.hash = "#" + activeTarget;
-  }
-
-  function alignPanelToSidebar(activePanel) {
-    var sidebar = document.querySelector(".page-sidebar");
-    if (!sidebar || !activePanel) {
-      return;
-    }
-
-    if (typeof sidebar.getBoundingClientRect !== "function" || typeof activePanel.getBoundingClientRect !== "function") {
-      return;
-    }
-
-    if (typeof window.scrollBy !== "function") {
-      return;
-    }
-
-    var sidebarRect = sidebar.getBoundingClientRect();
-    var panelRect = activePanel.getBoundingClientRect();
-    var isSideBySide = sidebarRect.right <= panelRect.left || panelRect.right <= sidebarRect.left;
-
-    if (!isSideBySide) {
-      return;
-    }
-
-    var sidebarTop = sidebarRect.top;
-    var panelTop = panelRect.top;
-    var offset = panelTop - sidebarTop;
-
-    if (Math.abs(offset) < 2) {
-      return;
-    }
-
-    window.scrollBy({
-      top: offset,
-      left: 0,
-      behavior: "auto"
     });
   }
 
-  function setActivePanel(activePanel, syncHash) {
-    var activeTarget = getPanelTarget(activePanel);
-
-    function updateDOM() {
-      panels.forEach(function (panel) {
-        var isActive = panel === activePanel;
-
-        panel.hidden = !isActive;
-      });
-
-      buttons.forEach(function (button) {
-        var isActive = getButtonTarget(button) === activeTarget;
-
-        button.classList.toggle("active", isActive);
-        button.setAttribute("aria-selected", isActive ? "true" : "false");
-        button.setAttribute("aria-pressed", isActive ? "true" : "false");
-        button.setAttribute("tabindex", isActive ? "0" : "-1");
-      });
+  function initStickyOffsets() {
+    const header = document.querySelector(".header");
+    if (!header) return;
+    function update() {
+      const rect = header.getBoundingClientRect();
+      const top = Math.round(Math.max(rect.top, 0) + rect.height + 12);
+      root.style.setProperty("--sticky-shell-top", top + "px");
+      root.style.setProperty("--sticky-scroll-margin", top + 24 + "px");
     }
-
-    var prefersReducedMotion = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    if (document.startViewTransition && !prefersReducedMotion) {
-      document.startViewTransition(updateDOM);
-    } else {
-      updateDOM();
-    }
-
-    if (syncHash) {
-      syncHashWithoutScroll(activeTarget);
-    }
+    update();
+    if (typeof ResizeObserver === "function") new ResizeObserver(update).observe(header);
+    else window.addEventListener("resize", update);
   }
 
-  function activateFromHash(hash, syncHash) {
-    var panel = resolveSectionPanelFromHash(hash) || panels[0];
-    if (panel) {
-      setActivePanel(panel, syncHash);
-    }
-  }
+  function initSections() {
+    const panels = new Map();
+    const buttons = new Map();
+    document.querySelectorAll("[data-section-panel]").forEach(panel => panels.set(panel.dataset.sectionPanel, panel));
+    document.querySelectorAll(".section-switcher-btn").forEach(button => buttons.set(button.dataset.sectionTarget, button));
+    if (!panels.size || !buttons.size) return;
+    const sidebar = document.querySelector(".page-sidebar");
+    const content = document.querySelector(".page-content");
+    const list = document.querySelector(".section-switcher-list");
+    let current;
 
-  buttons.forEach(function (button) {
-    button.addEventListener("click", function () {
-      var target = getButtonTarget(button);
-      var panel = findPanelByTarget(target);
-      if (!panel && typeof button.closest === "function") {
-        panel = button.closest("[data-section-panel]");
+    function setActive(panel, active) {
+      panel.hidden = !active;
+      const button = buttons.get(panel.dataset.sectionPanel);
+      button?.classList.toggle("active", active);
+      button?.setAttribute("aria-pressed", String(active));
+    }
+
+    function select(panel) {
+      if (panel === current) return;
+      if (current) setActive(current, false);
+      else panels.forEach(other => { if (other !== panel) setActive(other, false); });
+      setActive(panel, true);
+      current = panel;
+    }
+
+    function fromHash() {
+      const hash = window.location.hash.slice(1);
+      let id;
+      try {
+        id = decodeURIComponent(hash);
+      } catch {
+        id = hash;
       }
-
+      const target = id ? document.getElementById(id) : null;
+      const panel = target?.closest("[data-section-panel]");
       if (panel) {
-        var wasActive = !panel.hidden;
-        setActivePanel(panel, true);
-        if (!wasActive) {
-          alignPanelToSidebar(panel);
+        select(panel);
+        const button = buttons.get(panel.dataset.sectionPanel);
+        if (button && list && list.scrollWidth > list.clientWidth) {
+          list.scrollLeft = button.offsetLeft - (list.clientWidth - button.offsetWidth) / 2;
         }
+        target.scrollIntoView?.({ block: "start" });
+      } else if (!current || !hash) {
+        select(panels.values().next().value);
+      }
+    }
+
+    buttons.forEach((button, id) => button.addEventListener("click", () => {
+      const panel = panels.get(id);
+      if (!panel) return;
+      const changed = panel !== current;
+      select(panel);
+      // 换到短面板时文档可能已缩短，按新布局的正文起点对齐，避开入场动画的位移。
+      if (changed && sidebar && window.scrollY !== 0) {
+        const nav = sidebar.getBoundingClientRect();
+        const rect = (content || panel).getBoundingClientRect();
+        const stickyTop = parseFloat(window.getComputedStyle(sidebar).top) || 0;
+        const offset = rect.top - Math.max(nav.top, stickyTop);
+        if ((nav.right <= rect.left || rect.right <= nav.left) && Math.abs(offset) >= 2) {
+          window.scrollBy({ top: offset, left: 0, behavior: "auto" });
+        }
+      }
+      const hash = "#" + id;
+      if (window.location.hash === hash) return;
+      if (window.history?.replaceState) window.history.replaceState(null, "", hash);
+      else window.location.hash = hash;
+    }));
+    window.addEventListener("hashchange", fromHash);
+    fromHash();
+  }
+
+  function initChangelog() {
+    const trigger = document.querySelector(".changelog-trigger");
+    const panel = document.getElementById("changelogPanel");
+    if (!trigger || !panel) return;
+    function setOpen(open) {
+      panel.hidden = !open;
+      trigger.setAttribute("aria-expanded", String(open));
+    }
+    trigger.addEventListener("click", event => {
+      event.stopPropagation();
+      setOpen(panel.hidden);
+    });
+    document.addEventListener("click", event => {
+      if (!panel.hidden && !event.target.closest?.(".changelog-panel")) setOpen(false);
+    });
+    document.addEventListener("keydown", event => {
+      if (!panel.hidden && event.key === "Escape") {
+        setOpen(false);
+        trigger.focus?.();
       }
     });
-  });
-
-  window.addEventListener("hashchange", function () {
-    activateFromHash(window.location.hash, false);
-  });
-
-  activateFromHash(window.location.hash, false);
-}
-
-function initChangelogPopover() {
-  var trigger = document.querySelector(".changelog-trigger");
-  var panel = document.getElementById("changelogPanel");
-
-  if (!trigger || !panel) {
-    return;
   }
 
-  function setOpen(open) {
-    panel.hidden = !open;
-    trigger.setAttribute("aria-expanded", open ? "true" : "false");
-  }
-
-  function closePopover() {
-    setOpen(false);
-  }
-
-  trigger.addEventListener("click", function (event) {
-    if (event && typeof event.stopPropagation === "function") {
-      event.stopPropagation();
+  async function initCounter() {
+    const element = document.getElementById("siteVisitCount");
+    if (!element) return;
+    const key = "cc-quick:siteVisitCount";
+    const cached = read(key);
+    const valid = /^\d+$/.test(cached) && Number.isSafeInteger(Number(cached));
+    function display(count) {
+      element.textContent = count.toLocaleString("zh-CN");
+      element.setAttribute("data-counter-state", "ready");
     }
-
-    setOpen(panel.hidden);
-  });
-
-  document.addEventListener("click", function (event) {
-    var target = event && event.target ? event.target : null;
-
-    if (!target || target === trigger) {
-      return;
-    }
-
-    if (typeof target.closest === "function") {
-      if (target.closest(".changelog-panel") || target.closest(".changelog-trigger")) {
-        return;
-      }
-    }
-
-    closePopover();
-  });
-
-  document.addEventListener("keydown", function (event) {
-    if (event && event.key === "Escape") {
-      closePopover();
-    }
-  });
-
-  setOpen(!panel.hidden);
-}
-
-function initSiteVisitCounter() {
-  var countEl = document.getElementById("siteVisitCount");
-
-  if (!countEl || typeof fetch !== "function") {
-    return;
-  }
-
-  var endpoint = "/api/site-visits";
-  var cacheKey = "cc-quick:siteVisitCount";
-  var initialCount = 575;
-
-  function setCounterState(state, text) {
-    countEl.textContent = text;
-    countEl.setAttribute("data-counter-state", state);
-  }
-
-  function getCachedCount() {
+    if (valid) display(Number(cached));
     try {
-      return localStorage.getItem(cacheKey);
-    } catch (_error) {
-      return null;
+      const response = await fetch("/api/site-visits");
+      if (!response.ok) throw new Error();
+      const count = (await response.json())?.data?.up_count;
+      const total = count + 575;
+      if (!Number.isSafeInteger(count) || count < 0 || !Number.isSafeInteger(total)) throw new Error();
+      display(total);
+      save(key, total);
+    } catch {
+      if (valid) return;
+      element.textContent = "暂不可用";
+      element.setAttribute("data-counter-state", "error");
     }
   }
 
-  function cacheCount(count) {
-    try {
-      localStorage.setItem(cacheKey, String(count));
-    } catch (_error) {
-      // 忽略缓存不可写场景，统计展示仍以本次接口结果为准。
-    }
-  }
-
-  function readCount(result) {
-    var count = result && result.data && result.data.up_count;
-    return typeof count === "number" ? count + initialCount : null;
-  }
-
-  function renderCount(count) {
-    setCounterState("ready", count.toLocaleString("zh-CN"));
-    cacheCount(count);
-  }
-
-  var cachedCount = getCachedCount();
-  var hasVisibleCount = false;
-
-  if (cachedCount !== null) {
-    setCounterState("ready", Number(cachedCount).toLocaleString("zh-CN"));
-    hasVisibleCount = true;
-  }
-
-  function updateCounter(method, showFallbackError) {
-    return fetch(endpoint)
-      .then(function (response) {
-        if (!response.ok) {
-          throw new Error("CounterAPI request failed");
-        }
-        return response.json();
-      })
-      .then(function (result) {
-        var count = readCount(result);
-
-        if (count === null) {
-          if (showFallbackError && !hasVisibleCount) {
-            setCounterState("error", "暂不可用");
-          }
-          return;
-        }
-
-        hasVisibleCount = true;
-        renderCount(count);
-      })
-      .catch(function () {
-        if (showFallbackError && !hasVisibleCount) {
-          setCounterState("error", "暂不可用");
-        }
-      });
-  }
-
-  updateCounter("up", true);
-}
-
-(function () {
+  const dark = typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+  initToggle("theme", ["light", "dark"], dark ? "dark" : "light", theme => { root.dataset.theme = theme; });
+  initShortcuts();
+  initSections();
+  initChangelog();
+  initCounter();
+  const cutoff = Date.now() - 14 * 86400000;
+  document.querySelectorAll(".badge-new[data-added]").forEach(badge => {
+    if (Date.parse(badge.getAttribute("data-added")) < cutoff) badge.style.display = "none";
+  });
   initStickyOffsets();
-  initSectionSwitcher();
-  initChangelogPopover();
-  initSiteVisitCounter();
-})();
-
-(function () {
-  var now = new Date();
-
-  document.querySelectorAll(".badge-new[data-added]").forEach(function (badge) {
-    var added = new Date(badge.getAttribute("data-added"));
-
-    if ((now - added) / 86400000 > 14) {
-      badge.style.display = "none";
-    }
-  });
 })();

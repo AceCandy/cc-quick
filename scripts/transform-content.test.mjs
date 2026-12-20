@@ -478,3 +478,31 @@ test('transformUpstream 的 changelog 优先使用手动映射，其次 AI 映�
     'raw-entry'
   ]);
 });
+
+test('词表只读取自身字段，按长度依次替换，特殊字符按字面量处理', () => {
+  const terms = { 'a+b': 'c.d', 'c.d': '$&!', ab: 'ABC', a: 'x', '': '空' };
+  assert.equal(applyTerms('a+b ab aaab', terms), '$&! ABC xxABC');
+  const { localized } = transformUpstream({
+    sections: [{ title: 'constructor', groups: [{ title: 'toString', items: [{ key: 'x', desc: 'a+b' }] }] }],
+    changelog: ['__proto__', 'toString']
+  }, { terms });
+  assert.equal(localized.sections[0].title, 'constructor');
+  assert.equal(localized.sections[0].groups[0].title, 'toString');
+  assert.equal(localized.sections[0].groups[0].items[0].desc, '$&!');
+  assert.deepEqual(localized.changelog, ['__proto__', 'toString']);
+});
+
+test('无法识别的日期和不合法的日期保留原文', () => {
+  for (const lastUpdated of ['2026-02-29', 'Last updated: April 31, 2026', '2026-13-01', '未知']) {
+    assert.equal(transformUpstream({ lastUpdated }).localized.lastUpdated, lastUpdated);
+  }
+});
+
+test('显式空页脚译文不套用同一词表的正文翻译', () => {
+  const upstream = { footer: [{ label: 'Modes', items: [{ code: 'x', desc: 'original' }] }] };
+  const { localized } = transformUpstream(upstream, {
+    itemMap: { x: { desc: '正文', footerDesc: '' } },
+    aiItemMap: { x: { footerDesc: '页脚' } }
+  });
+  assert.equal(localized.footer[0].items[0].desc, '页脚');
+});
